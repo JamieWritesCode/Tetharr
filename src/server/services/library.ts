@@ -208,11 +208,14 @@ export async function episodes(arr: Arr, series: Series): Promise<EpisodeFile[]>
 async function place(arr: Arr, show: Show, copies: Set<string>) {
   if (!show.files) return "none" as const;
   const files = await FilesService.scan(PathsService.map(arr, show.path));
-  const links = files.filter((f) => f.link).length;
   if (!files.length) return "unseen" as const;
+
+  // Once the folder holds all of Sonarr's files as managed copies, stray videos Sonarr ignores don't make it unmanaged
+  if (files.filter((f) => !f.link && copies.has(f.path)).length >= show.files) return "local" as const;
+  const links = files.filter((f) => f.link).length;
   if (links === files.length) return "streamed" as const;
   if (links) return "partial" as const;
-  return files.every((f) => copies.has(f.path)) ? ("local" as const) : ("unmanaged" as const);
+  return "unmanaged" as const;
 }
 
 /**
