@@ -59,6 +59,21 @@ export function usePin() {
 }
 
 /**
+ * Imports one movie's unmanaged local file and pins it, then refreshes the movie library and connections.
+ */
+export function useAdopt() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({ arr, id }: { arr: number; id: number }) =>
+      ApiService.unwrap(
+        ApiService.client.movies[":arr"][":id"].import.$post({ param: { arr: String(arr), id: String(id) } }),
+      ),
+    onSuccess: () =>
+      Promise.all([cache.invalidateQueries({ queryKey: ["movies"] }), cache.invalidateQueries({ queryKey: ["arrs"] })]),
+  });
+}
+
+/**
  * Pins or unpins a movie. Unpinning that will delete the copy and leave the movie missing until Radarr downloads it
  * again asks first. Unpinning that just puts the link back is instant and harmless, so it doesn't.
  */
@@ -73,8 +88,13 @@ export function useToggle() {
         summary:
           options.value?.unpin === "regrab"
             ? "Unpinning is set to always re-grab."
-            : "Its streamed file is gone, so the link can't be restored.",
-        steps: [`Delete Tetharr's local copy (${size(movie.size)})`, "Ask Radarr to download it again"],
+            : movie.imported
+              ? "This file was imported, so there's no link to restore."
+              : "Its streamed file is gone, so the link can't be restored.",
+        steps: [
+          `Delete ${movie.imported ? "the local file" : "Tetharr's local copy"} (${size(movie.size)})`,
+          "Ask Radarr to download it again",
+        ],
         consequences: [
           { tone: "warning", text: `${movie.title} is missing until Radarr downloads it again.` },
           { tone: "success", text: `Frees ${size(movie.size)} of local space.` },

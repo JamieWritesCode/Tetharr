@@ -36,7 +36,7 @@ const props = defineProps<{ state: Badge; detail?: string | undefined; path?: st
 // What each label says, its colour and icon, and what it means
 const STATES = {
   streamed: { label: "Streamed", tone: "badge-info", icon: PhCloud, hint: "A link into the mount" },
-  local: { label: "Local", tone: "badge-success", icon: PhHardDrive, hint: "A local copy Tetharr made" },
+  local: { label: "Local", tone: "badge-success", icon: PhHardDrive, hint: "A local copy managed by Tetharr" },
   partial: {
     label: "Partly local",
     tone: "badge-success",
@@ -44,8 +44,8 @@ const STATES = {
     hint: "Some files are local copies, and the rest are streamed",
   },
   unmanaged: {
-    label: "Local · unmanaged",
-    tone: "badge-success",
+    label: "Unmanaged",
+    tone: "",
     icon: PhHardDrive,
     hint: "A local file Tetharr didn't create, so it's never changed or deleted",
   },
@@ -56,12 +56,12 @@ const STATES = {
     hint: "The link can't be followed. Is the mount down?",
   },
   unseen: {
-    label: "Missing",
+    label: "Not found",
     tone: "badge-warning",
     icon: PhFileX,
     hint: "Tetharr can't see this file. Check the path mappings",
   },
-  none: { label: "No file", tone: "", icon: PhFileDashed, hint: "The Arr has no file for this yet" },
+  none: { label: "Missing", tone: "", icon: PhFileDashed, hint: "The Arr has no file for this yet" },
   queued: { label: "Queued", tone: "badge-primary", icon: PhClock, hint: "Waiting for the worker" },
   copying: { label: "Copying", tone: "badge-primary", icon: PhCopySimple, hint: "Making a local copy" },
   restoring: { label: "Restoring", tone: "badge-primary", icon: PhLinkSimple, hint: "Putting the link back" },

@@ -37,7 +37,7 @@ const FILTERS: { key: string; label: string; test: (s: Show) => boolean }[] = [
   { key: "streamed", label: "Streamed", test: (s) => s.state === "streamed" },
   { key: "local", label: "Has local copies", test: (s) => s.copies > 0 },
   { key: "attention", label: "Needs attention", test: (s) => s.state === "unseen" },
-  { key: "none", label: "No files", test: (s) => s.files === 0 },
+  { key: "none", label: "Missing", test: (s) => s.files === 0 },
 ];
 
 // Refresh the library whenever the worker starts or finishes something, so the labels catch up straight away
@@ -78,13 +78,19 @@ function badge(show: Show) {
  * will delete copies and leave episodes missing until Sonarr downloads them again asks first.
  */
 async function toggle(show: Show) {
-  if (show.pinned && show.copies && options.value?.unpin === "regrab") {
+  const regrab = options.value?.unpin === "regrab";
+  if (show.pinned && show.copies && (regrab || show.imported)) {
+    const count = regrab ? show.copies : show.imported;
     const choice = await ConfirmService.ask({
       title: `Unpin ${show.title}?`,
-      summary: "Unpinning is set to always re-grab.",
+      summary: regrab
+        ? "Unpinning is set to always re-grab."
+        : count === 1
+          ? "One file was imported, so there's no link to restore."
+          : `${count} files were imported, so there are no links to restore.`,
       steps: [
-        show.copies === 1 ? "Delete Tetharr's local copy" : `Delete Tetharr's ${show.copies} local copies`,
-        "Ask Sonarr to download each season again",
+        count === 1 ? "Delete the local file" : `Delete ${count} local files`,
+        "Ask Sonarr to download each affected season again",
       ],
       consequences: [{ tone: "warning", text: "Those episodes are missing until Sonarr downloads them again." }],
       choices: [{ value: "unpin", label: "Unpin and re-grab", tone: "error" }],

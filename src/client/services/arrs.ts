@@ -3,6 +3,8 @@
  */
 
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import type { MaybeRefOrGetter } from "vue";
+import { toValue } from "vue";
 import type { Input } from "../../schemas/arr.ts";
 import * as ApiService from "./api.ts";
 
@@ -50,3 +52,29 @@ export function useRemove() {
  */
 export const useTest = () =>
   useMutation({ mutationFn: (input: Input) => ApiService.unwrap(ApiService.client.arrs.test.$post({ json: input })) });
+
+/**
+ * Scans one connection for unmanaged local files eligible to import. Always scans fresh when opened, since files on
+ * disk can change outside Tetharr.
+ */
+export const usePreview = (id: MaybeRefOrGetter<number | undefined>) =>
+  useQuery({
+    queryKey: ["arrs", id, "import"],
+    queryFn: () => ApiService.unwrap(ApiService.client.arrs[":id"].import.$get({ param: { id: String(toValue(id)) } })),
+    enabled: () => toValue(id) !== undefined,
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+/**
+ * Bulk-imports every eligible unmanaged file in one connection, pinning its titles, then refreshes everything that
+ * depends on it.
+ */
+export function useAdopt() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      ApiService.unwrap(ApiService.client.arrs[":id"].import.$post({ param: { id: String(id) } })),
+    onSuccess: () => cache.invalidateQueries(),
+  });
+}

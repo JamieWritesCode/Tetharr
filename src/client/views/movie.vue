@@ -4,7 +4,7 @@
  * it, and, when something needs attention, what it means and what to check.
  */
 
-import { PhArrowLeft, PhFilmSlate, PhPushPin } from "@phosphor-icons/vue";
+import { PhArrowLeft, PhFilmSlate, PhPushPin, PhTrayArrowDown } from "@phosphor-icons/vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { computed, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -13,6 +13,7 @@ import SectionCardComponent from "../components/section-card.vue";
 import StateBadgeComponent from "../components/state-badge.vue";
 import { size } from "../format.ts";
 import * as ActivityService from "../services/activity.ts";
+import * as ConfirmService from "../services/confirm.ts";
 import * as MoviesService from "../services/movies.ts";
 
 const route = useRoute();
@@ -21,8 +22,32 @@ const id = computed(() => Number(route.params.id));
 const { data: movie, isPending, error } = MoviesService.useOne(arr, id);
 const { data: activity } = ActivityService.useStatus();
 const { toggle, error: pinError } = MoviesService.useToggle();
+const { mutate: adopt, isPending: adopting, error: adoptError } = MoviesService.useAdopt();
 const { badge } = MoviesService.useBadge();
 const cache = useQueryClient();
+
+// Whether this movie has a local file that Tetharr doesn't manage yet
+const unmanaged = computed(() => movie.value?.state === "local" && !movie.value.managed);
+
+/**
+ * Imports this movie's unmanaged local file and pins it, after confirming what importing means for future unpins.
+ */
+async function importMovie() {
+  const current = movie.value!;
+  const choice = await ConfirmService.ask({
+    title: `Import ${current.title}?`,
+    steps: [`Start managing this local file (${size(current.size)})`, `Pin ${current.title}`],
+    consequences: [
+      { tone: "info", text: "The file stays where it is. Nothing is copied or moved." },
+      {
+        tone: "warning",
+        text: "Imported files have no original link. Unpinning later deletes this file and asks Radarr to download it again.",
+      },
+    ],
+    choices: [{ value: "import", label: "Import and pin", tone: "primary" }],
+  });
+  if (choice) adopt({ arr: current.arr, id: current.id });
+}
 
 // Refresh the movie whenever the worker starts or finishes something, so the label catches up straight away
 watch(
@@ -34,7 +59,7 @@ watch(
 const NOTES: Partial<Record<string, string>> = {
   broken: "Tetharr can't follow this link. Check that the mount is up inside Tetharr.",
   unseen: "Tetharr can't see this file. Check the connection's path mappings in Settings.",
-  unmanaged: "Tetharr didn't make this file, so it never touches it.",
+  unmanaged: "Tetharr didn't make this file, so it never touches it. Import it to manage and pin it.",
   none: "Radarr has no file for this movie yet.",
 };
 const note = computed(() => movie.value && NOTES[badge(movie.value).state]);
@@ -43,7 +68,7 @@ const note = computed(() => movie.value && NOTES[badge(movie.value).state]);
 <template>
   <RouterLink to="/movies" class="btn mb-4 btn-ghost btn-sm"><PhArrowLeft class="size-4" />Movies</RouterLink>
 
-  <ProblemsComponent :errors="[error?.message, pinError?.message]" />
+  <ProblemsComponent :errors="[error?.message, pinError?.message, adoptError?.message]" />
 
   <div v-if="isPending" class="flex flex-col gap-6">
     <div class="h-48 w-full skeleton" />
@@ -63,8 +88,9 @@ const note = computed(() => movie.value && NOTES[badge(movie.value).state]);
             {{ movie.year }}<template v-if="movie.size"> · {{ size(movie.size) }}</template>
           </p>
           <p class="line-clamp-3 max-w-prose text-sm text-base-content/70">{{ movie.overview }}</p>
-          <div v-if="MoviesService.pinnable(movie)" class="mt-auto pt-2">
+          <div v-if="MoviesService.pinnable(movie) || unmanaged" class="mt-auto flex flex-wrap gap-2 pt-2">
             <button
+              v-if="MoviesService.pinnable(movie)"
               type="button"
               class="btn btn-sm"
               :class="movie.pinned ? 'btn-primary' : ''"
@@ -74,6 +100,18 @@ const note = computed(() => movie.value && NOTES[badge(movie.value).state]);
             >
               <PhPushPin :weight="movie.pinned ? 'fill' : 'bold'" class="size-4" />
               {{ movie.pinned ? "Pinned" : "Pin movie" }}
+            </button>
+            <button
+              v-if="unmanaged"
+              type="button"
+              class="btn btn-sm"
+              :disabled="adopting"
+              title="Manage and pin this local file"
+              @click="importMovie"
+            >
+              <span v-if="adopting" class="loading loading-xs loading-spinner" />
+              <PhTrayArrowDown v-else weight="bold" class="size-4" />
+              Import movie
             </button>
           </div>
         </div>

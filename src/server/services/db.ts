@@ -67,6 +67,21 @@ const MIGRATIONS = [
     error TEXT
   );
   CREATE INDEX history_created ON history (created)`,
+  // 3: allow copies without an original symlink target, so existing local files imported by the user can be managed
+  // alongside copies Tetharr created from links
+  `CREATE TABLE copies_new (
+    path TEXT PRIMARY KEY,
+    arr INTEGER NOT NULL,
+    media INTEGER NOT NULL,
+    season INTEGER,
+    target TEXT,
+    size INTEGER NOT NULL,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  INSERT INTO copies_new (path, arr, media, season, target, size, created)
+    SELECT path, arr, media, season, target, size, created FROM copies;
+  DROP TABLE copies;
+  ALTER TABLE copies_new RENAME TO copies`,
 ];
 
 // How many backups taken before migrating are kept
@@ -127,6 +142,21 @@ function migrate(file: string, existed: boolean): void {
     }
   }
   LogService.info("database updated", { file, from: version, to: MIGRATIONS.length });
+}
+
+/**
+ * Runs a group of database changes together, so either all of them land or none do.
+ */
+export function transaction<T>(step: () => T): T {
+  db.exec("BEGIN");
+  try {
+    const result = step();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 /**

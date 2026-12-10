@@ -1,20 +1,22 @@
 /**
- * The local copies Tetharr has made. This list is the only thing that allows Tetharr to delete a file: a file that
- * isn't on it was not made by Tetharr, and is never touched.
+ * The local copies Tetharr manages: files it created from links and existing local files the user explicitly imported.
+ * This list is the only thing that allows Tetharr to delete a file: a file that isn't on it is unmanaged and never
+ * touched.
  */
 
 import * as DbService from "./db.ts";
 
 /**
- * One copy: where it is (as Tetharr sees it), which Arr title (and season, for an episode) it belongs to, where the
- * link it replaced used to point, and its size, which is how Tetharr later recognises the file as still being its own.
+ * One managed copy: where it is (as Tetharr sees it), which Arr title (and season, for an episode) it belongs to, where
+ * the link it replaced used to point (null for an imported file that never had a link), and its size, which is how
+ * Tetharr later recognises the file as still being its own.
  */
 export interface Copy {
   path: string;
   arr: number;
   media: number;
   season: number | null;
-  target: string;
+  target: string | null;
   size: number;
 }
 

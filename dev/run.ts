@@ -44,31 +44,53 @@ const SONARR = {
 const ARRS = [RADARR, SONARR];
 type Arr = (typeof ARRS)[number];
 
-// The fixture library. The ids are real, so the Arrs fetch real titles and posters for them
-const TITLES = [
-  { arr: RADARR, id: 10378, folder: "Big Buck Bunny (2008)", files: ["Big Buck Bunny (2008).mkv"] },
-  { arr: RADARR, id: 45745, folder: "Sintel (2010)", files: ["Sintel (2010).mkv"] },
-  { arr: RADARR, id: 133701, folder: "Tears of Steel (2012)", files: ["Tears of Steel (2012).mkv"] },
+interface FixtureFile {
+  path: string;
+  local?: true;
+}
+
+interface Title {
+  arr: Arr;
+  id: number;
+  folder: string;
+  files: FixtureFile[];
+}
+
+// The fixture library. The ids are real, so the Arrs fetch real titles and posters for them. A mix of streamed links
+// and unmanaged local files exercises pinning, bulk import, whole-series vs season import, and mixed-season skipping
+const TITLES: Title[] = [
+  { arr: RADARR, id: 10378, folder: "Big Buck Bunny (2008)", files: [{ path: "Big Buck Bunny (2008).mkv" }] },
+  { arr: RADARR, id: 45745, folder: "Sintel (2010)", files: [{ path: "Sintel (2010).mkv", local: true }] },
+  {
+    arr: RADARR,
+    id: 133701,
+    folder: "Tears of Steel (2012)",
+    files: [{ path: "Tears of Steel (2012).mkv", local: true }],
+  },
   {
     arr: SONARR,
     id: 78874,
     folder: "Firefly (2002)",
-    files: ["Season 01/Firefly - S01E01 - Serenity.mkv", "Season 01/Firefly - S01E02 - The Train Job.mkv"],
+    // All files start as unmanaged local files, so bulk import pins the whole series
+    files: [
+      { path: "Season 01/Firefly - S01E01 - Serenity.mkv", local: true },
+      { path: "Season 01/Firefly - S01E02 - The Train Job.mkv", local: true },
+    ],
   },
   {
     arr: SONARR,
     id: 73545,
     folder: "Battlestar Galactica (2003)",
-    // Two seasons of files, so pinning one season leaves the series partly local
+    // Three seasons covering every import case: Season 1 all local, Season 2 mixed, Season 3 all streamed
     files: [
-      "Season 01/Battlestar Galactica - S01E01 - 33.mkv",
-      "Season 01/Battlestar Galactica - S01E02 - Water.mkv",
-      "Season 02/Battlestar Galactica - S02E01 - Scattered.mkv",
-      "Season 02/Battlestar Galactica - S02E02 - Valley of Darkness.mkv",
+      { path: "Season 01/Battlestar Galactica - S01E01 - 33.mkv", local: true },
+      { path: "Season 01/Battlestar Galactica - S01E02 - Water.mkv", local: true },
+      { path: "Season 02/Battlestar Galactica - S02E01 - Scattered.mkv", local: true },
+      { path: "Season 02/Battlestar Galactica - S02E02 - Valley of Darkness.mkv" },
+      { path: "Season 03/Battlestar Galactica - S03E01 - Occupation.mkv" },
     ],
   },
 ];
-type Title = (typeof TITLES)[number];
 
 // Prefer rootless Podman. Under Docker, the containers run as you, so the files they create are yours
 const engine = spawnSync("podman", ["--version"]).status === 0 ? "podman" : "docker";
@@ -114,24 +136,32 @@ async function ready(name: string, url: string): Promise<void> {
 }
 
 /**
- * Creates fake files on the mount and symlinks to them in the library, for the given titles. A link or real file
- * already in the library is left alone, so pinned copies survive.
+ * Creates fake files on the mount and either relative symlinks or unmanaged local files in the library, for the given
+ * titles. Anything already at a library path is left alone, so pinned copies survive. Passing `streamed` always creates
+ * symlinks, matching a re-grab landing from the mount.
  */
-async function media(titles: Title[]): Promise<void> {
+async function media(titles: Title[], streamed = false): Promise<void> {
   for (const { arr, folder, files } of titles) {
     for (const file of files) {
-      const rel = path.join(path.basename(arr.root), folder, file);
+      const rel = path.join(path.basename(arr.root), folder, file.path);
       const target = path.join(MOUNT, rel);
-      const link = path.join(MEDIA, "library", rel);
+      const dest = path.join(MEDIA, "library", rel);
 
       // Make a 64 MB sparse file on the mount: it reports its full size but takes no disk space
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, "", { flag: "a" });
       await truncate(target, 64 * 1024 ** 2);
 
-      // Link to it from the library with a relative link, which resolves from the host and from every container
-      await mkdir(path.dirname(link), { recursive: true });
-      await symlink(path.relative(path.dirname(link), target), link).catch(() => {});
+      // Put either an unmanaged local sparse file or a relative link into the library, leaving existing files alone
+      await mkdir(path.dirname(dest), { recursive: true });
+      if (file.local && !streamed) {
+        if (!existsSync(dest)) {
+          await writeFile(dest, "", { flag: "wx" });
+          await truncate(dest, 64 * 1024 ** 2);
+        }
+      } else {
+        await symlink(path.relative(path.dirname(dest), target), dest).catch(() => {});
+      }
     }
   }
 }
@@ -268,7 +298,7 @@ async function regrab(term = ""): Promise<void> {
   if (!title) throw new Error(`Name a title to re-grab: ${TITLES.map((t) => t.folder).join(", ")}`);
 
   // Put back its symlinks, then rescan just that title
-  await media([title]);
+  await media([title], true);
   const items = await api<Record<string, unknown>[]>(title.arr, title.arr.items);
   const item = items.find((i) => i[title.arr.id] === title.id);
   if (!item) throw new Error(`${title.arr.name} doesn't have ${title.folder}. Run \`npm run dev\` first`);
