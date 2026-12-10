@@ -64,3 +64,29 @@ export function usePin() {
       cache.invalidateQueries({ queryKey: ["series"] }).then(() => cache.invalidateQueries({ queryKey: ["activity"] })),
   });
 }
+
+/**
+ * Imports every unmanaged local episode file in a whole series or one season, and pins that scope. Refreshes the
+ * series views, connections, and the worker's activity afterwards.
+ */
+export function useAdopt() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({ arr, id, season }: { arr: number; id: number; season?: number | undefined }) => {
+      const title = { arr: String(arr), id: String(id) };
+      return season === undefined
+        ? ApiService.unwrap(ApiService.client.series[":arr"][":id"].import.$post({ param: title }))
+        : ApiService.unwrap(
+            ApiService.client.series[":arr"][":id"].seasons[":season"].import.$post({
+              param: { ...title, season: String(season) },
+            }),
+          );
+    },
+    onSuccess: () =>
+      Promise.all([
+        cache.invalidateQueries({ queryKey: ["series"] }),
+        cache.invalidateQueries({ queryKey: ["arrs"] }),
+        cache.invalidateQueries({ queryKey: ["activity"] }),
+      ]),
+  });
+}

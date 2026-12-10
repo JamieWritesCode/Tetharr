@@ -6,7 +6,7 @@
  * that season with its files unfolded, so a link can point straight at one season.
  */
 
-import { PhArrowLeft, PhFilmSlate, PhPushPin } from "@phosphor-icons/vue";
+import { PhArrowLeft, PhFilmSlate, PhPushPin, PhTrayArrowDown } from "@phosphor-icons/vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { computed, nextTick, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -26,6 +26,7 @@ const { data: show, isPending, error } = SeriesService.useOne(arr, id);
 const { data: activity } = ActivityService.useStatus();
 const { data: options } = SettingsService.useOptions();
 const { mutate: pin, error: pinError } = SeriesService.usePin();
+const { mutate: adopt, isPending: adopting, error: adoptError } = SeriesService.useAdopt();
 const cache = useQueryClient();
 
 type Show = NonNullable<typeof show.value>;
@@ -50,17 +51,22 @@ watch(
 const seasons = computed(() =>
   [...(show.value?.seasons ?? [])]
     .sort((a, b) => Number(a.number === 0) - Number(b.number === 0) || a.number - b.number)
-    .map((season) => ({
-      ...season,
-      name: season.number ? `Season ${season.number}` : "Specials",
-      items: show.value!.entries.filter((e) => e.season === season.number),
-      pinned: show.value!.pinned || show.value!.seasonsPinned.includes(season.number),
-    })),
+    .map((season) => {
+      const items = show.value!.entries.filter((e) => e.season === season.number);
+      return {
+        ...season,
+        name: season.number ? `Season ${season.number}` : "Specials",
+        items,
+        unmanaged: items.filter((e) => e.state === "local" && !e.managed),
+        pinned: show.value!.pinned || show.value!.seasonsPinned.includes(season.number),
+      };
+    }),
 );
 type Season = (typeof seasons.value)[number];
 
-// How many of the series' files are local copies Tetharr made
+// How many of the series' files are managed local copies, and which local files are still unmanaged
 const copies = computed(() => show.value?.entries.filter((e) => e.managed).length ?? 0);
+const unmanaged = computed(() => show.value?.entries.filter((e) => e.state === "local" && !e.managed) ?? []);
 
 /**
  * How far the worker's current copy has got, as a percentage.
@@ -101,7 +107,10 @@ function summary(season: Season) {
     return { state: "queued" as const };
   }
   if (!local) return { state: "streamed" as const };
-  return { state: local === items.length ? ("local" as const) : ("partial" as const) };
+  if (local === items.length) {
+    return { state: items.every((f) => f.managed) ? ("local" as const) : ("unmanaged" as const) };
+  }
+  return { state: "partial" as const };
 }
 
 /**
@@ -116,14 +125,22 @@ async function toggle(season?: Season) {
   const regrab = managed.filter((f) => options.value?.unpin === "regrab" || !f.restorable);
   if (pinned && regrab.length) {
     const name = season ? `${series.title} ${season.name}` : series.title;
+    const imported = regrab.filter((f) => f.imported).length;
+    const summary =
+      options.value?.unpin === "regrab"
+        ? "Unpinning is set to always re-grab."
+        : imported === regrab.length
+          ? imported === 1
+            ? "This file was imported, so there's no link to restore."
+            : "These files were imported, so there are no links to restore."
+          : imported
+            ? "Some files were imported or their streamed copies are gone, so their links can't be restored."
+            : "Some streamed files are gone, so their links can't be restored.";
     const choice = await ConfirmService.ask({
       title: `Unpin ${name}?`,
-      summary:
-        options.value?.unpin === "regrab"
-          ? "Unpinning is set to always re-grab."
-          : "Some streamed files are gone, so their links can't be restored.",
+      summary,
       steps: [
-        `Delete ${regrab.length === 1 ? "Tetharr's local copy" : `${regrab.length} of Tetharr's local copies`} (${size(regrab.reduce((t, f) => t + f.size, 0))})`,
+        `Delete ${regrab.length === 1 ? "the local file" : `${regrab.length} local files`} (${size(regrab.reduce((t, f) => t + f.size, 0))})`,
         season ? "Ask Sonarr to download the season again" : "Ask Sonarr to download each season again",
       ],
       consequences: [{ tone: "warning", text: "Those episodes are missing until Sonarr downloads them again." }],
@@ -133,12 +150,49 @@ async function toggle(season?: Season) {
   }
   pin({ arr: arr.value, id: id.value, season: season?.number, pinned: !pinned });
 }
+
+/**
+ * Imports every unmanaged local file in the whole series, or in one season when given, and pins that scope. Calls out
+ * any streamed episodes in the same scope that will be copied once it is pinned.
+ */
+async function importScope(season?: Season) {
+  const series = show.value!;
+  const scope = season ? season.items : series.entries;
+  const local = season ? season.unmanaged : unmanaged.value;
+  const alreadyPinned = season ? season.pinned : series.pinned;
+  const streamed = alreadyPinned ? [] : scope.filter((f) => f.state === "streamed");
+  const name = season ? `${series.title} ${season.name}` : series.title;
+
+  const steps = [
+    `Start managing ${local.length === 1 ? "1 local file" : `${local.length} local files`} (${size(local.reduce((t, f) => t + f.size, 0))})`,
+  ];
+  if (!alreadyPinned) steps.push(`Pin ${name}`);
+  if (streamed.length) {
+    steps.push(
+      `Copy ${streamed.length === 1 ? "1 streamed episode" : `${streamed.length} streamed episodes`} (${size(streamed.reduce((t, f) => t + f.size, 0))}) to local storage`,
+    );
+  }
+
+  const choice = await ConfirmService.ask({
+    title: `Import ${name}?`,
+    steps,
+    consequences: [
+      { tone: "info", text: "Existing local files stay where they are." },
+      {
+        tone: "warning",
+        text: "Imported files have no original link. Unpinning later deletes them and asks Sonarr to download them again.",
+      },
+    ],
+    choices: [{ value: "import", label: alreadyPinned ? "Import" : "Import and pin", tone: "primary" }],
+  });
+  if (choice) adopt({ arr: arr.value, id: id.value, season: season?.number });
+}
 </script>
 
 <template>
   <RouterLink to="/series" class="btn mb-4 btn-ghost btn-sm"><PhArrowLeft class="size-4" />Series</RouterLink>
 
-  <ProblemsComponent :errors="[error?.message, pinError?.message]" />
+  <ProblemsComponent :errors="[error?.message, pinError?.message, adoptError?.message]" />
 
   <div v-if="isPending" class="flex flex-col gap-6">
     <div class="h-48 w-full skeleton" />
@@ -160,7 +214,7 @@ async function toggle(season?: Season) {
             <template v-if="copies"> · {{ copies }} local {{ copies === 1 ? "copy" : "copies" }}</template>
           </p>
           <p class="line-clamp-3 max-w-prose text-sm text-base-content/70">{{ show.overview }}</p>
-          <div class="mt-auto pt-2">
+          <div class="mt-auto flex flex-wrap gap-2 pt-2">
             <button
               type="button"
               class="btn btn-sm"
@@ -171,6 +225,18 @@ async function toggle(season?: Season) {
             >
               <PhPushPin :weight="show.pinned ? 'fill' : 'bold'" class="size-4" />
               {{ show.pinned ? "Series pinned" : "Pin series" }}
+            </button>
+            <button
+              v-if="unmanaged.length"
+              type="button"
+              class="btn btn-sm"
+              :disabled="adopting"
+              title="Manage and pin existing local files"
+              @click="importScope()"
+            >
+              <span v-if="adopting" class="loading loading-xs loading-spinner" />
+              <PhTrayArrowDown v-else weight="bold" class="size-4" />
+              Import series
             </button>
           </div>
         </div>
@@ -191,20 +257,33 @@ async function toggle(season?: Season) {
                 <template v-if="season.size"> · {{ size(season.size) }}</template>
               </p>
             </div>
-            <button
-              type="button"
-              class="btn btn-sm"
-              :class="season.pinned ? 'btn-soft btn-primary' : 'btn-ghost'"
-              :disabled="show.pinned"
-              :aria-pressed="season.pinned"
-              :title="
-                show.pinned ? 'Covered by the series pin' : season.pinned ? 'Unpin this season' : 'Pin this season'
-              "
-              @click="toggle(season)"
-            >
-              <PhPushPin :weight="season.pinned ? 'fill' : 'bold'" class="size-4" />
-              {{ season.pinned ? "Pinned" : "Pin" }}
-            </button>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                v-if="season.unmanaged.length"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="adopting"
+                title="Manage and pin existing local files in this season"
+                @click="importScope(season)"
+              >
+                <PhTrayArrowDown weight="bold" class="size-4" />
+                Import
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="season.pinned ? 'btn-soft btn-primary' : 'btn-ghost'"
+                :disabled="show.pinned"
+                :aria-pressed="season.pinned"
+                :title="
+                  show.pinned ? 'Covered by the series pin' : season.pinned ? 'Unpin this season' : 'Pin this season'
+                "
+                @click="toggle(season)"
+              >
+                <PhPushPin :weight="season.pinned ? 'fill' : 'bold'" class="size-4" />
+                {{ season.pinned ? "Pinned" : "Pin" }}
+              </button>
+            </div>
           </div>
 
           <!-- The season's files, folded away until wanted, or unfolded when the address names the season -->

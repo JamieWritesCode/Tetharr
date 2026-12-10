@@ -88,7 +88,7 @@ async function forget(arr: Saved) {
   const choice = arr.copies
     ? await ConfirmService.ask({
         title: `Remove ${arr.name}?`,
-        summary: `Tetharr has made ${copies} of titles in ${arr.name}.`,
+        summary: `Tetharr manages ${copies} of titles in ${arr.name}.`,
         choices: [
           {
             value: "restore",

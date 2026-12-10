@@ -30,7 +30,7 @@ Open `http://<host>:8787`, go to **Settings**, and add your Radarr. You'll find 
 
 ### Path mappings
 
-Radarr and Tetharr usually run in separate containers, so the same file can have a different path in each. If Radarr reports `/movies/Film (2020)/Film.mkv` and Tetharr sees that file at `/data/media/movies/Film (2020)/Film.mkv`, add a mapping from `/movies` to `/data/media/movies`. If the library shows files as **Missing**, a mapping is usually missing.
+Radarr and Tetharr usually run in separate containers, so the same file can have a different path in each. If Radarr reports `/movies/Film (2020)/Film.mkv` and Tetharr sees that file at `/data/media/movies/Film (2020)/Film.mkv`, add a mapping from `/movies` to `/data/media/movies`. If the library shows files as **Not found**, a mapping is usually missing.
 
 Your usenet or debrid mount must appear at the **same path** inside Tetharr as inside the Arrs (for example `/data/nzbdav` in both). The links the Arrs create point at that path, so Tetharr has to see the mount there to follow them and to copy from them.
 

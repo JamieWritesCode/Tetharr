@@ -2,31 +2,33 @@
 
 Tetharr is a web app for Radarr/Sonarr users who stream their library from usenet or debrid (NzbDav, Zurg, Decypharr or similar, mounted with rclone). It lets you choose, title by title, which movies and shows are kept as local copies and which stay as links to the streamed copy. Pinning a title swaps its links for real copies at the same paths. Unpinning it swaps them back.
 
-**Status:** Pinning and unpinning work for Radarr movies and for Sonarr series and seasons, the Activity page shows the worker's queue and history, and Settings downloads a diagnostics bundle for bug reports. Login is next, before Tetharr is advertised. Read [Where this is going](#where-this-is-going) before building it.
+**Status:** Pinning and unpinning work for Radarr movies and for Sonarr series and seasons, existing local files can be imported (per connection or per title/season) so Tetharr manages and pins them, the Activity page shows the worker's queue and history, and Settings downloads a diagnostics bundle for bug reports. Login is next, before Tetharr is advertised. Read [Where this is going](#where-this-is-going) before building it.
 
 ## Glossary
 
 Use these terms the same way in the UI, code, logs and docs.
 
-| Term                                  | Means                                                                                                                                |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **Arr**                               | A Radarr or Sonarr instance. Tetharr talks to them through their v3 API                                                              |
-| **Title**                             | A movie, series or season that can be pinned                                                                                         |
-| **Pin / Unpin**                       | The user's choice: keep a local copy of this title, or free up the space and stream it again. The only verbs a user performs         |
-| **Pinned**                            | The user has asked for this title to be local. True from the moment they pin it, even while it's still copying                       |
-| **Streamed**                          | The file is a link (symlink) into the mount                                                                                          |
-| **Local**                             | The file is a real file on local storage                                                                                             |
-| **Copy**                              | A local file Tetharr created. The `copies` table records them, and they are the only files Tetharr may delete                        |
-| **Partly local / Partly pinned**      | A series where only some files are local copies, or only some seasons are pinned. Short labels, never "6 of 10 local"                |
-| **Unmanaged**                         | Local, but not created by Tetharr. Shown as "Local · unmanaged", and never changed or deleted                                        |
-| **Copying / Restoring / Re-grabbing** | What the worker is doing: making a copy, putting a link back after an unpin, or deleting a copy so the Arr downloads the title again |
-| **Re-grab**                           | Asking the Arr to download a title again, used when a link can't be restored                                                         |
-| **Unreachable**                       | A link that can't be followed: the mount is down or the link is broken                                                               |
-| **Missing**                           | Nothing at the path Tetharr expected. Usually a path mapping                                                                         |
-| **Mount**                             | The rclone mount of the usenet or debrid store. Link targets live inside it                                                          |
-| **Path mapping**                      | A translation between the path an Arr reports and the path Tetharr sees, needed when they run in different containers                |
-| **Queue**                             | What the worker still has to do, worked out from the pins and the files whenever it's shown. Never stored or reordered               |
-| **History**                           | What the worker has done to each file, kept for 90 days. A record for the user, never used to decide anything                        |
+| Term                                  | Means                                                                                                                                                                      |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Arr**                               | A Radarr or Sonarr instance. Tetharr talks to them through their v3 API                                                                                                    |
+| **Title**                             | A movie, series or season that can be pinned                                                                                                                               |
+| **Pin / Unpin**                       | The user's choice: keep a local copy of this title, or free up the space and stream it again. The only verbs a user performs                                               |
+| **Pinned**                            | The user has asked for this title to be local. True from the moment they pin it, even while it's still copying                                                             |
+| **Streamed**                          | The file is a link (symlink) into the mount                                                                                                                                |
+| **Local**                             | The file is a real file on local storage                                                                                                                                   |
+| **Copy**                              | A local file managed by Tetharr (created from a link, or explicitly imported by the user). The `copies` table records them, and they are the only files Tetharr may delete |
+| **Import**                            | Handing an existing unmanaged local file over to Tetharr so it is tracked in `copies` (with no original link) and pinned                                                   |
+| **Partly local / Partly pinned**      | A series where only some files are local copies, or only some seasons are pinned. Short labels, never "6 of 10 local"                                                      |
+| **Unmanaged**                         | Local, not created or imported by Tetharr. Shown as "Unmanaged", and never changed or deleted until imported                                                               |
+| **Copying / Restoring / Re-grabbing** | What the worker is doing: making a copy, putting a link back after an unpin, or deleting a copy so the Arr downloads the title again                                       |
+| **Re-grab**                           | Asking the Arr to download a title again, used when a link can't be restored                                                                                               |
+| **Unreachable**                       | A link that can't be followed: the mount is down or the link is broken                                                                                                     |
+| **Not found**                         | Nothing at the path Tetharr expected. Usually a path mapping                                                                                                               |
+| **Missing**                           | The Arr has no file for this title yet                                                                                                                                     |
+| **Mount**                             | The rclone mount of the usenet or debrid store. Link targets live inside it                                                                                                |
+| **Path mapping**                      | A translation between the path an Arr reports and the path Tetharr sees, needed when they run in different containers                                                      |
+| **Queue**                             | What the worker still has to do, worked out from the pins and the files whenever it's shown. Never stored or reordered                                                     |
+| **History**                           | What the worker has done to each file, kept for 90 days. A record for the user, never used to decide anything                                                              |
 
 Avoid "offload", "on disk" (a link is on disk too) and "tier" in anything a user reads.
 
@@ -38,7 +40,7 @@ The path the media server sees never changes when a title is pinned or unpinned.
 
 Code that enforces one of these says so with a `// Safety:` comment, so they can be searched for.
 
-- **Never delete a file Tetharr didn't create.** Only files in the `copies` table may be deleted, and only while they still match the recorded size. A file that has been replaced is forgotten, never touched. Unpinning files Tetharr didn't create is a planned feature, but it stays off until the system has earned trust, and then needs explicit confirmation.
+- **Never delete a file Tetharr didn't create or adopt.** Only files in the `copies` table may be deleted, and only while they still match the recorded size. A file that has been replaced is forgotten, never touched. Existing unmanaged local files are never adopted automatically; the user must explicitly import them (which records them in `copies` with a null link target and pins them in the same transaction). Because imported files have no original symlink to restore, unpinning one always confirms before deleting and re-grabbing.
 - **Never act on a dead mount.** An unmounted share looks the same as "everything was deleted". Every library root must exist before the worker changes anything. A link that can't be followed is an error, never a reason to delete or re-grab: when unpinning, Tetharr only falls back to deleting and re-grabbing if other links in the library (or the original targets of other copies) can still be followed.
 - **Never act because an API call failed.** An Arr that can't be reached is reported and skipped. Missing data is never a decision.
 - **Temp files are `.<name>.partial` (copies) and `.<name>.link` (restored links).** The dot prefix and non-media extension mean scanners never pick up a half-made file, and both are swapped into place with a single rename. Each is recorded in the `temps` table before it's written and forgotten when its step ends, so one left by a crash is deleted at the start of the next pass, and only if it still has one of these names.
@@ -116,9 +118,10 @@ src/
     worker.ts         the flow: one idempotent pass that makes the files match the pins
     routes/<module>/  one handler per file, plus an index.ts barrel per module
     services/         one file per external system or domain boundary: arr (the Arr API), files (copy, restore,
-                      delete), paths, library, checks (can a connection see its library?), db (migrations), settings,
-                      pins, copies, temps (temporary files being written), history (what the worker has done),
-                      diagnostics (the bundle for bug reports), http, log (which keeps its recent entries for the bundle)
+                      delete), paths, library, imports (adopting unmanaged local files), checks (can a connection see
+                      its library?), db (migrations), settings, pins, copies, temps (temporary files being written),
+                      history (what the worker has done), diagnostics (the bundle for bug reports), http, log (which
+                      keeps its recent entries for the bundle)
   client/
     main.ts           boot: router, query cache, styles
     app.vue           the frame around every page

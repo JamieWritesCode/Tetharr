@@ -5,10 +5,18 @@
  * is a row that saves as soon as it changes.
  */
 
-import { PhDownloadSimple, PhPencilSimple, PhPlugs, PhPlus, PhWarningCircle } from "@phosphor-icons/vue";
+import {
+  PhDownloadSimple,
+  PhPencilSimple,
+  PhPlugs,
+  PhPlus,
+  PhTrayArrowDown,
+  PhWarningCircle,
+} from "@phosphor-icons/vue";
 import { nextTick, ref, watch } from "vue";
 import ArrFormComponent from "../components/arr-form.vue";
 import ArrIconComponent from "../components/arr-icon.vue";
+import ImportDialogComponent from "../components/import-dialog.vue";
 import PageHeaderComponent from "../components/page-header.vue";
 import SectionCardComponent from "../components/section-card.vue";
 import SettingRowComponent from "../components/setting-row.vue";
@@ -26,12 +34,21 @@ const { choice: theme } = ThemeService.useTheme();
 // Which connection the dialog is open for: an existing one, a new one, or none when the dialog is closed
 const editing = ref<NonNullable<typeof arrs.value>[number] | "new">();
 const dialog = ref<HTMLDialogElement>();
+const importing = ref<NonNullable<typeof arrs.value>[number]>();
+const importDialog = ref<HTMLDialogElement>();
 
 // Open the dialog once its form is on the page, and close it when editing ends
 watch(editing, async (value) => {
   await nextTick();
   if (value) dialog.value?.showModal();
   else dialog.value?.close();
+});
+
+// Open the import dialog once mounted, and close it when done
+watch(importing, async (value) => {
+  await nextTick();
+  if (value) importDialog.value?.showModal();
+  else importDialog.value?.close();
 });
 
 // The ways unpinning can work
@@ -90,9 +107,20 @@ watch(reserve.value, (value) => (free.value = value), { immediate: true });
               >
             </p>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="editing = arr">
-            <PhPencilSimple class="size-4" /><span class="hidden sm:inline">Edit</span>
-          </button>
+          <div class="flex shrink-0 items-center gap-1">
+            <button
+              v-if="!arr.removing"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Import existing local files"
+              @click="importing = arr"
+            >
+              <PhTrayArrowDown class="size-4" /><span class="hidden sm:inline">Import</span>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="editing = arr">
+              <PhPencilSimple class="size-4" /><span class="hidden sm:inline">Edit</span>
+            </button>
+          </div>
         </li>
       </ul>
     </SectionCardComponent>
@@ -164,6 +192,13 @@ watch(reserve.value, (value) => (free.value = value), { immediate: true });
         :arr="editing === 'new' ? undefined : editing"
         @done="editing = undefined"
       />
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>Close</button></form>
+  </dialog>
+
+  <dialog ref="importDialog" class="modal modal-bottom sm:modal-middle" @close="importing = undefined">
+    <div class="modal-box max-w-xl">
+      <ImportDialogComponent v-if="importing" :key="importing.id" :arr="importing" @done="importing = undefined" />
     </div>
     <form method="dialog" class="modal-backdrop"><button>Close</button></form>
   </dialog>

@@ -49,6 +49,15 @@ export async function scan(folder: string): Promise<{ path: string; link: boolea
 }
 
 /**
+ * The size in bytes of a regular file at this path, without following links. Nothing is returned for a symlink, a
+ * folder, or a path that doesn't exist, so callers can confirm a path is a real local file before adopting it.
+ */
+export async function size(file: string): Promise<number | undefined> {
+  const entry = await lstat(file).catch(() => undefined);
+  return entry?.isFile() ? entry.size : undefined;
+}
+
+/**
  * Works out the state of one library path.
  */
 export async function state(file: string): Promise<State> {
@@ -121,9 +130,11 @@ export async function check({ path: file, size }: Copy): Promise<Check> {
 }
 
 /**
- * Whether the streamed file a copy's link used to point to can still be reached, so the link can be put back.
+ * Whether the streamed file a copy's link used to point to can still be reached, so the link can be put back. Imported
+ * files never had a link, so they can never be restored.
  */
 export async function restorable({ path: file, target }: Copy): Promise<boolean> {
+  if (!target) return false;
   return !!(await stat(path.resolve(path.dirname(file), target)).catch(() => undefined));
 }
 
@@ -132,6 +143,7 @@ export async function restorable({ path: file, target }: Copy): Promise<boolean>
  * copy in one step, so the path never goes missing.
  */
 export async function restore({ path: file, target }: Copy): Promise<void> {
+  if (!target) throw new Error(`${file} was imported and has no original link to restore`);
   const temp = link(file);
   await rm(temp, { force: true });
   await symlink(target, temp);

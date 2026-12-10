@@ -36,7 +36,7 @@ const FILTERS: { key: string; label: string; test: (m: Movie) => boolean }[] = [
   { key: "streamed", label: "Streamed", test: (m) => m.state === "streamed" },
   { key: "local", label: "Local", test: (m) => m.state === "local" },
   { key: "attention", label: "Needs attention", test: (m) => m.state === "broken" || m.state === "unseen" },
-  { key: "none", label: "No file", test: (m) => m.state === "none" },
+  { key: "none", label: "Missing", test: (m) => m.state === "none" },
 ];
 
 // Refresh the library whenever the worker starts or finishes something, so the labels catch up straight away

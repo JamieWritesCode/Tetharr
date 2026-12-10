@@ -20,8 +20,9 @@ const { compare } = new Intl.Collator(undefined, { numeric: true });
 
 /**
  * A movie, which Radarr it came from, where Tetharr sees its file and what that file is right now, whether the user has
- * pinned it, and whether its local file is a copy Tetharr made. For a copy, `restorable` says whether unpinning can
- * simply put the link back. A movie without a file yet has the state "none".
+ * pinned it, and whether its local file is managed by Tetharr. For a managed file, `imported` says it was adopted from
+ * an existing file rather than copied from a link, and `restorable` says whether unpinning can simply put the link
+ * back. A movie without a file yet has the state "none".
  */
 export interface Entry extends Movie {
   arr: number;
@@ -29,6 +30,7 @@ export interface Entry extends Movie {
   state: State | "none";
   pinned: boolean;
   managed: boolean;
+  imported: boolean;
   restorable: boolean;
 }
 
@@ -56,7 +58,16 @@ export async function entries(arr: Arr): Promise<Entry[]> {
       const state = path ? await FilesService.state(path) : ("none" as const);
       const copy = path ? copies.get(path) : undefined;
       const restorable = !!copy && (await FilesService.restorable(copy));
-      return { ...movie, arr: arr.id, path, state, pinned: pinned.has(movie.id), managed: !!copy, restorable };
+      return {
+        ...movie,
+        arr: arr.id,
+        path,
+        state,
+        pinned: pinned.has(movie.id),
+        managed: !!copy,
+        imported: !!copy && copy.target === null,
+        restorable,
+      };
     }),
   );
 }
@@ -106,14 +117,15 @@ export async function movies(): Promise<{ movies: Entry[]; orphans: Orphan[]; er
 }
 
 /**
- * A series: which Sonarr it came from, whether it's pinned as a whole, which seasons are pinned on their own, and how
- * many of its episode files are local copies Tetharr made.
+ * A series: which Sonarr it came from, whether it's pinned as a whole, which seasons are pinned on their own, how many
+ * of its episode files are managed local copies, and how many of those were imported without an original link.
  */
 export interface Show extends Series {
   arr: number;
   pinned: boolean;
   seasonsPinned: number[];
   copies: number;
+  imported: number;
 }
 
 /**
@@ -122,8 +134,9 @@ export interface Show extends Series {
 type Card = Show & { state: Awaited<ReturnType<typeof place>> };
 
 /**
- * One episode file: where Tetharr sees it, what it is right now, and whether it's a copy Tetharr made (and if so,
- * whether unpinning can simply put its link back). `name` is the file's name, which Sonarr fills with the episode.
+ * One episode file: where Tetharr sees it, what it is right now, and whether it's managed by Tetharr (and if so,
+ * whether it was imported and whether unpinning can simply put its link back). `name` is the file's name, which Sonarr
+ * fills with the episode.
  */
 export interface EpisodeFile {
   id: number;
@@ -133,6 +146,7 @@ export interface EpisodeFile {
   path: string;
   state: State;
   managed: boolean;
+  imported: boolean;
   restorable: boolean;
 }
 
@@ -143,13 +157,17 @@ export async function shows(arr: Arr): Promise<Show[]> {
   const pinned = PinsService.list(arr.id);
   const seasons = PinsService.seasons(arr.id);
   const copies = CopiesService.list(arr.id);
-  return (await ArrService.series(arr)).map((series) => ({
-    ...series,
-    arr: arr.id,
-    pinned: pinned.has(series.id),
-    seasonsPinned: [...(seasons.get(series.id) ?? [])],
-    copies: copies.filter((c) => c.media === series.id).length,
-  }));
+  return (await ArrService.series(arr)).map((series) => {
+    const owned = copies.filter((c) => c.media === series.id);
+    return {
+      ...series,
+      arr: arr.id,
+      pinned: pinned.has(series.id),
+      seasonsPinned: [...(seasons.get(series.id) ?? [])],
+      copies: owned.length,
+      imported: owned.filter((c) => c.target === null).length,
+    };
+  });
 }
 
 /**
@@ -167,7 +185,17 @@ export async function episodes(arr: Arr, series: Series): Promise<EpisodeFile[]>
       const copy = copies.get(path);
       const restorable = !!copy && (await FilesService.restorable(copy));
       const name = file.split("/").at(-1)!;
-      return { id, season, name, size, path, state: await FilesService.state(path), managed: !!copy, restorable };
+      return {
+        id,
+        season,
+        name,
+        size,
+        path,
+        state: await FilesService.state(path),
+        managed: !!copy,
+        imported: !!copy && copy.target === null,
+        restorable,
+      };
     }),
   ).then((files) => files.sort((a, b) => a.season - b.season || compare(a.name, b.name)));
 }
